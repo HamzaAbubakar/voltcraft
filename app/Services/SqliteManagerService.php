@@ -24,6 +24,52 @@ class SqliteManagerService
      */
     private const ALLOWED_OPERATORS = ['=', '!=', 'LIKE', '>', '<', '>=', '<=', 'IS NULL', 'IS NOT NULL'];
 
+    /**
+     * @var array<int, string>
+     */
+    private const READ_ONLY_PRAGMAS_WITH_ARG = [
+        'table_info',
+        'table_xinfo',
+        'index_list',
+        'index_info',
+        'index_xinfo',
+        'foreign_key_list',
+        'foreign_key_check',
+        'collation_list',
+        'compile_options',
+        'database_list',
+        'function_list',
+        'module_list',
+        'pragma_list',
+        'integrity_check',
+        'quick_check',
+    ];
+
+    /**
+     * @var array<int, string>
+     */
+    private const READ_ONLY_PRAGMAS_NO_ARG = [
+        'journal_mode',
+        'foreign_keys',
+        'schema_version',
+        'user_version',
+        'application_id',
+        'data_version',
+        'encoding',
+        'page_size',
+        'page_count',
+        'freelist_count',
+        'cache_size',
+        'busy_timeout',
+        'synchronous',
+        'temp_store',
+        'wal_autocheckpoint',
+        'auto_vacuum',
+        'secure_delete',
+        'writable_schema',
+        'trusted_schema',
+    ];
+
     public function __construct(private readonly ?string $connectionName = null) {}
 
     /**
@@ -565,7 +611,7 @@ class SqliteManagerService
         foreach ($updateData as $column => $newValue) {
             $oldValue = $oldRow[$column] ?? null;
 
-            if ($oldValue !== $newValue) {
+            if ($this->valuesDiffer($oldValue, $newValue)) {
                 $oldChanged[$column] = $oldValue;
                 $newChanged[$column] = $newValue;
             }
@@ -622,7 +668,7 @@ class SqliteManagerService
      * @return array{
      *     is_read_only: bool,
      *     columns: array<int, string>,
-     *     rows: array<int, array<string, mixed>>,
+     *     rows: array<int, array<int, mixed>>,
      *     affected_rows: ?int,
      *     duration_ms: float,
      *     backup: ?string
@@ -658,8 +704,12 @@ class SqliteManagerService
                 throw new RuntimeException('Failed to execute SQL query.');
             }
 
-            $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
-            $columns = $rows !== [] ? array_keys($rows[0]) : $this->extractStatementColumns($statement);
+            $columns = $this->extractStatementColumns($statement);
+            $rows = $statement->fetchAll(PDO::FETCH_NUM);
+
+            if ($columns === [] && $rows !== []) {
+                $columns = array_map(fn (int $index): string => "column_{$index}", array_keys($rows[0]));
+            }
 
             return [
                 'is_read_only' => true,
@@ -672,10 +722,9 @@ class SqliteManagerService
         }
 
         $backup = $this->createBackup('pre_sql');
-        $normalizedUpper = strtoupper($this->stripLeadingSqlComments($trimmed));
-        $isVacuum = str_starts_with($normalizedUpper, 'VACUUM');
+        $isNonTransactional = (bool) preg_match('/^(VACUUM|PRAGMA|ATTACH|DETACH)\b/i', $this->stripLeadingSqlComments($trimmed));
 
-        if ($isVacuum) {
+        if ($isNonTransactional) {
             $affected = $pdo->exec($trimmed);
         } else {
             $affected = $connection->transaction(function () use ($pdo, $trimmed): int {
@@ -715,13 +764,14 @@ class SqliteManagerService
             return false;
         }
 
-        $withoutTrailingSemicolon = rtrim($stripped, "; \t\n\r\0\x0B");
+        $withoutComments = $this->stripSqlCommentsAndLiterals($stripped, keepIdentifiers: true);
+        $singleStatement = $this->stripSingleTrailingSemicolon($stripped);
 
-        if ($this->containsUnquotedSemicolon($withoutTrailingSemicolon)) {
+        if ($singleStatement === null) {
             return false;
         }
 
-        if (! preg_match('/^([A-Za-z]+)/', $withoutTrailingSemicolon, $matches)) {
+        if (! preg_match('/^([A-Za-z]+)/', $singleStatement, $matches)) {
             return false;
         }
 
@@ -732,13 +782,13 @@ class SqliteManagerService
         }
 
         if ($keyword === 'PRAGMA') {
-            return ! str_contains($withoutTrailingSemicolon, '=');
+            return $this->isReadOnlyPragma($singleStatement);
         }
 
         if ($keyword === 'WITH') {
-            $withoutStrings = (string) preg_replace("/'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"/", '', $withoutTrailingSemicolon);
+            $cleaned = $this->stripSqlCommentsAndLiterals($withoutComments, keepIdentifiers: false);
 
-            return ! preg_match('/\b(INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE|ATTACH|DETACH|VACUUM)\b/i', $withoutStrings);
+            return ! preg_match('/\b(INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|CREATE|ATTACH|DETACH|VACUUM|PRAGMA)\b/i', $cleaned);
         }
 
         return false;
@@ -1047,15 +1097,40 @@ class SqliteManagerService
         return (string) preg_replace($pattern, '', $sql);
     }
 
-    private function containsUnquotedSemicolon(string $sql): bool
+    /**
+     * Validate there is only one SQL statement (ignoring quoted strings and SQL comments)
+     * and return it without a trailing semicolon or trailing comments.
+     */
+    private function stripSingleTrailingSemicolon(string $sql): ?string
     {
         $length = strlen($sql);
         $inSingle = false;
         $inDouble = false;
+        $inLineComment = false;
+        $inBlockComment = false;
+        $seenSemicolon = false;
+        $firstSemicolonPos = null;
 
         for ($i = 0; $i < $length; $i++) {
             $char = $sql[$i];
             $next = $i + 1 < $length ? $sql[$i + 1] : '';
+
+            if ($inLineComment) {
+                if ($char === "\n") {
+                    $inLineComment = false;
+                }
+
+                continue;
+            }
+
+            if ($inBlockComment) {
+                if ($char === '*' && $next === '/') {
+                    $inBlockComment = false;
+                    $i++;
+                }
+
+                continue;
+            }
 
             if ($inSingle) {
                 if ($char === "'" && $next === "'") {
@@ -1077,16 +1152,195 @@ class SqliteManagerService
                 continue;
             }
 
+            if ($char === '-' && $next === '-') {
+                $inLineComment = true;
+                $i++;
+
+                continue;
+            }
+
+            if ($char === '/' && $next === '*') {
+                $inBlockComment = true;
+                $i++;
+
+                continue;
+            }
+
+            if ($seenSemicolon) {
+                if (! ctype_space($char)) {
+                    return null;
+                }
+
+                continue;
+            }
+
             if ($char === "'") {
                 $inSingle = true;
             } elseif ($char === '"') {
                 $inDouble = true;
             } elseif ($char === ';') {
-                return true;
+                $seenSemicolon = true;
+                $firstSemicolonPos = $i;
             }
         }
 
-        return false;
+        if ($inSingle || $inDouble || $inBlockComment) {
+            return null;
+        }
+
+        $result = $firstSemicolonPos !== null ? substr($sql, 0, $firstSemicolonPos) : $sql;
+
+        return trim($this->stripSqlCommentsAndLiterals($result, keepIdentifiers: true, keepSingleQuoted: true));
+    }
+
+    /**
+     * Strip SQL comments and optionally quoted literals/identifiers.
+     */
+    private function stripSqlCommentsAndLiterals(
+        string $sql,
+        bool $keepIdentifiers = false,
+        bool $keepSingleQuoted = false,
+    ): string {
+        $length = strlen($sql);
+        $out = '';
+        $inSingle = false;
+        $inDouble = false;
+        $inLineComment = false;
+        $inBlockComment = false;
+
+        for ($i = 0; $i < $length; $i++) {
+            $char = $sql[$i];
+            $next = $i + 1 < $length ? $sql[$i + 1] : '';
+
+            if ($inLineComment) {
+                if ($char === "\n") {
+                    $inLineComment = false;
+                    $out .= "\n";
+                }
+
+                continue;
+            }
+
+            if ($inBlockComment) {
+                if ($char === '*' && $next === '/') {
+                    $inBlockComment = false;
+                    $out .= ' ';
+                    $i++;
+                }
+
+                continue;
+            }
+
+            if ($inSingle) {
+                if ($keepSingleQuoted) {
+                    $out .= $char;
+                }
+
+                if ($char === "'" && $next === "'") {
+                    if ($keepSingleQuoted) {
+                        $out .= $next;
+                    }
+                    $i++;
+                } elseif ($char === "'") {
+                    $inSingle = false;
+                }
+
+                continue;
+            }
+
+            if ($inDouble) {
+                if ($keepIdentifiers) {
+                    $out .= $char;
+                }
+
+                if ($char === '"' && $next === '"') {
+                    if ($keepIdentifiers) {
+                        $out .= $next;
+                    }
+                    $i++;
+                } elseif ($char === '"') {
+                    $inDouble = false;
+                }
+
+                continue;
+            }
+
+            if ($char === '-' && $next === '-') {
+                $inLineComment = true;
+                $i++;
+
+                continue;
+            }
+
+            if ($char === '/' && $next === '*') {
+                $inBlockComment = true;
+                $i++;
+
+                continue;
+            }
+
+            if ($char === "'") {
+                $inSingle = true;
+                if ($keepSingleQuoted) {
+                    $out .= $char;
+                }
+
+                continue;
+            }
+
+            if ($char === '"') {
+                $inDouble = true;
+                if ($keepIdentifiers) {
+                    $out .= $char;
+                }
+
+                continue;
+            }
+
+            $out .= $char;
+        }
+
+        return $out;
+    }
+
+    private function isReadOnlyPragma(string $singleStatement): bool
+    {
+        $withoutStrings = $this->stripSqlCommentsAndLiterals($singleStatement, keepIdentifiers: false);
+
+        if (str_contains($withoutStrings, '=')) {
+            return false;
+        }
+
+        if (! preg_match('/^PRAGMA\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)?([A-Za-z_][A-Za-z0-9_]*)\s*(\(.*\))?\s*$/is', $singleStatement, $matches)) {
+            return false;
+        }
+
+        $name = strtolower($matches[1]);
+        $hasArgument = isset($matches[2]) && $matches[2] !== '';
+
+        if ($hasArgument) {
+            return in_array($name, self::READ_ONLY_PRAGMAS_WITH_ARG, true);
+        }
+
+        return in_array($name, self::READ_ONLY_PRAGMAS_WITH_ARG, true)
+            || in_array($name, self::READ_ONLY_PRAGMAS_NO_ARG, true);
+    }
+
+    private function valuesDiffer(mixed $oldValue, mixed $newValue): bool
+    {
+        if ($oldValue === null || $newValue === null) {
+            return $oldValue !== $newValue;
+        }
+
+        if (is_bool($oldValue)) {
+            $oldValue = $oldValue ? '1' : '0';
+        }
+
+        if (is_bool($newValue)) {
+            $newValue = $newValue ? '1' : '0';
+        }
+
+        return (string) $oldValue !== (string) $newValue;
     }
 
     /**
@@ -1096,13 +1350,13 @@ class SqliteManagerService
     {
         $count = $statement->columnCount();
         $columns = [];
+        $seen = [];
 
         for ($i = 0; $i < $count; $i++) {
             $meta = $statement->getColumnMeta($i);
-
-            if (is_array($meta) && isset($meta['name'])) {
-                $columns[] = (string) $meta['name'];
-            }
+            $baseName = is_array($meta) && isset($meta['name']) ? (string) $meta['name'] : "column_{$i}";
+            $seen[$baseName] = ($seen[$baseName] ?? 0) + 1;
+            $columns[] = $seen[$baseName] === 1 ? $baseName : "{$baseName} ({$seen[$baseName]})";
         }
 
         return $columns;

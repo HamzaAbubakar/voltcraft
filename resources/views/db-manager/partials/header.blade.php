@@ -28,3 +28,24 @@
 @if (session('error'))
     <div role="alert" class="rounded-lg border border-red-900 bg-red-950/40 px-4 py-3 text-sm text-red-300">{{ session('error') }}</div>
 @endif
+
+@push('scripts')
+<script>
+    (() => {
+        if (window.__dbmConfirmBound) {
+            return;
+        }
+        window.__dbmConfirmBound = true;
+        document.addEventListener('submit', (event) => {
+            const form = event.target;
+            if (!(form instanceof HTMLFormElement)) {
+                return;
+            }
+            const message = form.getAttribute('data-confirm');
+            if (message && !window.confirm(message)) {
+                event.preventDefault();
+            }
+        });
+    })();
+</script>
+@endpush

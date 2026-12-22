@@ -357,4 +357,192 @@ class DatabaseManagerTest extends TestCase
             ->assertOk()
             ->assertDownload($third);
     }
+
+    public function test_pragma_write_parenthesis_bypass_is_blocked_in_read_only_mode(): void
+    {
+        $developer = User::factory()->developer()->create();
+        $service = app(SqliteManagerService::class);
+
+        $this->assertFalse($service->isReadOnlyQuery('PRAGMA writable_schema(1)'));
+        $this->assertFalse($service->isReadOnlyQuery('PRAGMA journal_mode(OFF)'));
+        $this->assertFalse($service->isReadOnlyQuery('PRAGMA foreign_keys(0)'));
+        $this->assertFalse($service->isReadOnlyQuery('PRAGMA user_version = 9'));
+        $this->assertFalse($service->isReadOnlyQuery('SELECT 1; DROP TABLE users'));
+        $this->assertFalse($service->isReadOnlyQuery("SELECT 'unclosed; DROP TABLE users"));
+
+        $this->assertTrue($service->isReadOnlyQuery("PRAGMA table_info('users')"));
+        $this->assertTrue($service->isReadOnlyQuery('PRAGMA journal_mode'));
+        $this->assertTrue($service->isReadOnlyQuery('PRAGMA database_list;'));
+        $this->assertTrue($service->isReadOnlyQuery('SELECT 1 -- note; still read only'));
+        $this->assertTrue($service->isReadOnlyQuery('SELECT /* a; b */ 1; -- trailing'));
+
+        $this->actingAs($developer)
+            ->post(route('dev.db-manager.sql.run'), [
+                'query' => 'PRAGMA writable_schema(1)',
+            ])
+            ->assertOk()
+            ->assertSee('Write queries are disabled');
+
+        $this->actingAs($developer)
+            ->post(route('dev.db-manager.sql.run'), [
+                'query' => 'PRAGMA user_version = 7',
+                'allow_write' => '1',
+            ])
+            ->assertOk()
+            ->assertSee('Write query executed successfully');
+
+        $version = DB::selectOne('PRAGMA user_version')->user_version;
+        $this->assertSame(7, (int) $version);
+    }
+
+    public function test_empty_strings_defaults_and_password_whitespace_are_preserved(): void
+    {
+        $developer = User::factory()->developer()->create();
+
+        Schema::create('defaults_check', function ($table) {
+            $table->id();
+            $table->string('status')->default('active');
+            $table->string('note')->nullable();
+            $table->string('password')->nullable();
+        });
+
+        $this->actingAs($developer)
+            ->get(route('dev.db-manager.rows.create', 'defaults_check'))
+            ->assertOk()
+            ->assertSee('Insert Row into defaults_check');
+
+        $this->actingAs($developer)->post(route('dev.db-manager.rows.store', 'defaults_check'), [
+            'values' => [
+                'id' => '',
+                'status' => '',
+                'note' => '',
+                'password' => '  padded-secret  ',
+            ],
+            'null_fields' => [],
+            'hash_fields' => ['password'],
+        ])->assertRedirect(route('dev.db-manager.tables.browse', 'defaults_check'));
+
+        $row = DB::table('defaults_check')->sole();
+        $this->assertSame('active', $row->status);
+        $this->assertSame('', $row->note);
+        $this->assertTrue(Hash::check('  padded-secret  ', $row->password));
+    }
+
+    public function test_array_query_params_and_nested_payloads_do_not_crash(): void
+    {
+        $developer = User::factory()->developer()->create();
+
+        $this->actingAs($developer)
+            ->get('/dev/db-manager/tables/users?dir[]=asc&per_page[]=10&page[]=2')
+            ->assertOk();
+
+        $this->actingAs($developer)
+            ->get('/dev/db-manager/tables/users?filter_column[]=id&filter_operator[]=LIKE&filter_value[]=a')
+            ->assertOk();
+
+        $this->actingAs($developer)
+            ->get('/dev/db-manager/tables/users/rows/edit?key[id][]=1')
+            ->assertNotFound();
+
+        $this->actingAs($developer)
+            ->from(route('dev.db-manager.rows.create', 'users'))
+            ->post(route('dev.db-manager.rows.store', 'users'), [
+                'values' => ['name' => ['nested']],
+            ])
+            ->assertRedirect(route('dev.db-manager.rows.create', 'users'))
+            ->assertSessionHas('error', 'Invalid form payload.');
+    }
+
+    public function test_duplicate_column_names_and_export_write_guard(): void
+    {
+        $developer = User::factory()->developer()->create();
+
+        $this->actingAs($developer)
+            ->post(route('dev.db-manager.sql.run'), [
+                'query' => "SELECT 'first_val' AS id, 'second_val' AS id",
+            ])
+            ->assertOk()
+            ->assertSee('id (2)')
+            ->assertSee('first_val')
+            ->assertSee('second_val');
+
+        $this->actingAs($developer)
+            ->from(route('dev.db-manager.sql'))
+            ->post(route('dev.db-manager.sql.export'), [
+                'query' => "DELETE FROM system_settings WHERE key = 'nope'",
+            ])
+            ->assertRedirect(route('dev.db-manager.sql'))
+            ->assertSessionHas('error');
+    }
+
+    public function test_composite_primary_key_edit_view_and_audit_diff_normalization(): void
+    {
+        $auditLogPath = $this->tempDir.'/db-manager-audit.log';
+        config(['logging.channels.db_manager.path' => $auditLogPath]);
+        $developer = User::factory()->developer()->create();
+
+        Schema::create('composite_items', function ($table) {
+            $table->string('tenant');
+            $table->integer('code');
+            $table->integer('flag')->default(1);
+            $table->string('label');
+            $table->primary(['tenant', 'code']);
+        });
+
+        DB::table('composite_items')->insert([
+            'tenant' => 'volt',
+            'code' => 10,
+            'flag' => 1,
+            'label' => 'orig',
+        ]);
+
+        $this->actingAs($developer)
+            ->get(route('dev.db-manager.rows.edit', [
+                'table' => 'composite_items',
+                'key' => ['tenant' => 'volt', 'code' => 10],
+            ]))
+            ->assertOk()
+            ->assertSee('data-confirm="Permanently delete this row from composite_items?"', false)
+            ->assertDontSee('onsubmit="return confirm(', false);
+
+        $this->actingAs($developer)->put(route('dev.db-manager.rows.update', 'composite_items'), [
+            'key' => ['tenant' => 'volt', 'code' => '10'],
+            'values' => [
+                'tenant' => 'volt',
+                'code' => '10',
+                'flag' => '1',
+                'label' => 'renamed',
+            ],
+        ])->assertRedirect(route('dev.db-manager.tables.browse', 'composite_items'));
+
+        $this->assertSame('renamed', DB::table('composite_items')->value('label'));
+
+        $logContents = (string) file_get_contents($auditLogPath);
+        $this->assertStringContainsString('"label":"renamed"', $logContents);
+        $this->assertStringNotContainsString('"flag":', $logContents);
+    }
+
+    public function test_table_name_with_single_quote_and_old_input_repopulation(): void
+    {
+        $developer = User::factory()->developer()->create();
+
+        DB::statement('CREATE TABLE "client\'s_notes" (id INTEGER PRIMARY KEY, body TEXT NOT NULL)');
+        DB::table("client's_notes")->insert(['body' => 'hello']);
+
+        $this->actingAs($developer)
+            ->get(route('dev.db-manager.tables.browse', "client's_notes"))
+            ->assertOk()
+            ->assertSee('data-confirm=', false)
+            ->assertDontSee('onsubmit="return confirm(', false);
+
+        $this->actingAs($developer)
+            ->from(route('dev.db-manager.rows.create', "client's_notes"))
+            ->post(route('dev.db-manager.rows.store', "client's_notes"), [
+                'values' => ['body' => 'kept_value'],
+                'null_fields' => ['body'],
+            ])
+            ->assertRedirect(route('dev.db-manager.rows.create', "client's_notes"))
+            ->assertSessionHasInput('values.body', 'kept_value')
+            ->assertSessionHas('error');
+    }
 }

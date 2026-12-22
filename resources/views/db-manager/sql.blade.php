@@ -80,8 +80,8 @@
                                     <tbody class="divide-y divide-gray-800/70 font-mono text-[11px] text-gray-200">
                                         @forelse ($result['rows'] as $row)
                                             <tr class="hover:bg-gray-800/40">
-                                                @foreach ($result['columns'] as $column)
-                                                    @php $cell = $row[$column] ?? null; @endphp
+                                                @foreach ($result['columns'] as $colIndex => $column)
+                                                    @php $cell = $row[$colIndex] ?? null; @endphp
                                                     <td class="max-w-sm whitespace-nowrap px-3 py-2">
                                                         @if ($cell === null)
                                                             <span class="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] italic text-gray-400">NULL</span>
@@ -124,6 +124,7 @@
     (() => {
         const textarea = document.getElementById('sql_query');
         const form = document.querySelector('[data-sql-form]');
+        const allowWrite = form?.querySelector('input[name="allow_write"]');
         if (!textarea || !form) {
             return;
         }
@@ -132,6 +133,13 @@
                 textarea.value = button.getAttribute('data-sql-preset') || '';
                 textarea.focus();
             });
+        });
+        form.addEventListener('submit', (event) => {
+            if (allowWrite instanceof HTMLInputElement && allowWrite.checked) {
+                if (!window.confirm('Run this SQL with write queries enabled? A backup snapshot will be created before any write executes.')) {
+                    event.preventDefault();
+                }
+            }
         });
         textarea.addEventListener('keydown', (event) => {
             if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {

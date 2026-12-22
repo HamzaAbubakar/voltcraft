@@ -100,7 +100,7 @@
                 <div class="flex items-center justify-between rounded-xl border border-red-900/50 bg-red-950/20 px-4 py-3">
                     <div class="text-xs text-red-300">Delete this row permanently (a backup snapshot is taken first).</div>
                     <form method="POST" action="{{ route('dev.db-manager.rows.destroy', $activeTable) }}"
-                          onsubmit="return confirm('Permanently delete this row from {{ $activeTable }}?');">
+                          data-confirm="Permanently delete this row from {{ $activeTable }}?">
                         @csrf
                         @method('DELETE')
                         @foreach ($rowKey as $keyCol => $keyVal)

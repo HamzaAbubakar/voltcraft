@@ -20,6 +20,14 @@ return Application::configure(basePath: dirname(__DIR__))
             'developer' => EnsureDeveloper::class,
             'page.access' => EnsurePageAccess::class,
         ]);
+
+        $middleware->convertEmptyStringsToNull(except: [
+            fn (Request $request): bool => $request->is('dev/db-manager*'),
+        ]);
+
+        $middleware->trimStrings(except: [
+            fn (Request $request): bool => $request->is('dev/db-manager*'),
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

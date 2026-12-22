@@ -30,16 +30,19 @@ class DatabaseManagerController extends Controller
     {
         $resolvedTable = $this->resolveTableOrFail($table);
 
+        $perPageRaw = $request->query('per_page');
+        $pageRaw = $request->query('page');
+
         $data = $this->sqliteManager->browseRows(
             $resolvedTable,
             [
-                'per_page' => $request->integer('per_page', (int) config('database_manager.default_per_page', 25)),
-                'page' => $request->integer('page', 1),
-                'sort' => $request->query('sort'),
-                'dir' => $request->query('dir', 'asc'),
-                'filter_column' => $request->query('filter_column'),
-                'filter_operator' => $request->query('filter_operator', '='),
-                'filter_value' => $request->query('filter_value', ''),
+                'per_page' => is_numeric($perPageRaw) ? (int) $perPageRaw : (int) config('database_manager.default_per_page', 25),
+                'page' => is_numeric($pageRaw) ? (int) $pageRaw : 1,
+                'sort' => $this->scalarQueryParam($request, 'sort'),
+                'dir' => $this->scalarQueryParam($request, 'dir', 'asc'),
+                'filter_column' => $this->scalarQueryParam($request, 'filter_column'),
+                'filter_operator' => $this->scalarQueryParam($request, 'filter_operator', '='),
+                'filter_value' => $this->scalarQueryParam($request, 'filter_value', ''),
             ],
             route('dev.db-manager.tables.browse', $resolvedTable),
         );
@@ -89,7 +92,7 @@ class DatabaseManagerController extends Controller
         $nullFields = $request->input('null_fields', []);
         $hashFields = $request->input('hash_fields', []);
 
-        if (! is_array($values) || ! is_array($nullFields) || ! is_array($hashFields)) {
+        if (! $this->isFlatScalarArray($values) || ! $this->isFlatScalarArray($nullFields) || ! $this->isFlatScalarArray($hashFields)) {
             return back()->withInput()->with('error', 'Invalid form payload.');
         }
 
@@ -116,7 +119,7 @@ class DatabaseManagerController extends Controller
         $resolvedTable = $this->resolveTableOrFail($table);
         $key = $request->query('key', []);
 
-        if (! is_array($key) || $key === []) {
+        if (! $this->isFlatScalarArray($key) || $key === []) {
             abort(404);
         }
 
@@ -146,7 +149,12 @@ class DatabaseManagerController extends Controller
         $nullFields = $request->input('null_fields', []);
         $hashFields = $request->input('hash_fields', []);
 
-        if (! is_array($key) || ! is_array($values) || ! is_array($nullFields) || ! is_array($hashFields)) {
+        if (
+            ! $this->isFlatScalarArray($key)
+            || ! $this->isFlatScalarArray($values)
+            || ! $this->isFlatScalarArray($nullFields)
+            || ! $this->isFlatScalarArray($hashFields)
+        ) {
             return back()->withInput()->with('error', 'Invalid form payload.');
         }
 
@@ -174,7 +182,7 @@ class DatabaseManagerController extends Controller
         $resolvedTable = $this->resolveTableOrFail($table);
         $key = $request->input('key', []);
 
-        if (! is_array($key) || $key === []) {
+        if (! $this->isFlatScalarArray($key) || $key === []) {
             return back()->with('error', 'Missing row identifier.');
         }
 
@@ -294,5 +302,31 @@ class DatabaseManagerController extends Controller
         } catch (InvalidArgumentException) {
             abort(404);
         }
+    }
+
+    private function scalarQueryParam(Request $request, string $key, ?string $default = null): ?string
+    {
+        $value = $request->query($key);
+
+        if (is_scalar($value)) {
+            return (string) $value;
+        }
+
+        return $default;
+    }
+
+    private function isFlatScalarArray(mixed $data): bool
+    {
+        if (! is_array($data)) {
+            return false;
+        }
+
+        foreach ($data as $value) {
+            if ($value !== null && ! is_scalar($value)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

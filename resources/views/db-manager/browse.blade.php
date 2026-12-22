@@ -122,7 +122,7 @@
                                                     <i class="fas fa-edit"></i>
                                                 </a>
                                                 <form method="POST" action="{{ route('dev.db-manager.rows.destroy', $activeTable) }}"
-                                                      onsubmit="return confirm('Delete this row from {{ $activeTable }}? A backup snapshot will be created first.');" class="inline">
+                                                      data-confirm="Delete this row from {{ $activeTable }}? A backup snapshot will be created first." class="inline">
                                                     @csrf
                                                     @method('DELETE')
                                                     @foreach ($rowKey as $keyCol => $keyVal)
