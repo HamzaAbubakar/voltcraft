@@ -17,6 +17,9 @@ return [
     'seed_admin_name' => env('SEED_ADMIN_NAME', 'Voltcraft Administrator'),
     'seed_admin_email' => env('SEED_ADMIN_EMAIL', 'admin@voltcraft.local'),
     'seed_admin_password' => env('SEED_ADMIN_PASSWORD'),
+    'seed_developer_name' => env('SEED_DEVELOPER_NAME', 'Voltcraft Developer'),
+    'seed_developer_email' => env('SEED_DEVELOPER_EMAIL', 'developer@voltcraft.local'),
+    'seed_developer_password' => env('SEED_DEVELOPER_PASSWORD'),
 
     /*
     |--------------------------------------------------------------------------

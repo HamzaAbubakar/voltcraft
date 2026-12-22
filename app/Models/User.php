@@ -28,8 +28,14 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'is_admin' => 'boolean',
+            'is_developer' => 'boolean',
             'accessible_pages' => 'array',
         ];
+    }
+
+    public function isDeveloper(): bool
+    {
+        return (bool) $this->is_developer;
     }
 
     public function canAccessPage(string $page): bool

@@ -7,6 +7,7 @@ use App\Http\Controllers\CashController;
 use App\Http\Controllers\CashTransactionController;
 use App\Http\Controllers\ControlPanelController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DatabaseManagerController;
 use App\Http\Controllers\EmployeeCompensationController;
 use App\Http\Controllers\EmployeeController;
 use App\Http\Controllers\EmployeeDailyCompensationController;
@@ -138,6 +139,26 @@ Route::middleware('auth')->group(function () {
         Route::get('/control-panel/download-db', [ControlPanelController::class, 'downloadDb'])->name('control-panel.download-db');
         Route::get('/control-panel/download-apk', [ControlPanelController::class, 'downloadApk'])->name('control-panel.download-apk');
     });
+
+    Route::prefix('dev/db-manager')
+        ->name('dev.db-manager.')
+        ->middleware(['developer', 'throttle:60,1'])
+        ->group(function () {
+            Route::get('/', [DatabaseManagerController::class, 'index'])->name('index');
+            Route::get('/sql', [DatabaseManagerController::class, 'sql'])->name('sql');
+            Route::post('/sql', [DatabaseManagerController::class, 'runSql'])->name('sql.run');
+            Route::post('/sql/export', [DatabaseManagerController::class, 'exportSql'])->name('sql.export');
+            Route::post('/backups', [DatabaseManagerController::class, 'createBackup'])->name('backups.store');
+            Route::get('/backups/{filename}', [DatabaseManagerController::class, 'downloadBackup'])->name('backups.download');
+            Route::get('/tables/{table}', [DatabaseManagerController::class, 'browse'])->name('tables.browse');
+            Route::get('/tables/{table}/structure', [DatabaseManagerController::class, 'structure'])->name('tables.structure');
+            Route::get('/tables/{table}/export', [DatabaseManagerController::class, 'exportTable'])->name('tables.export');
+            Route::get('/tables/{table}/rows/create', [DatabaseManagerController::class, 'createRow'])->name('rows.create');
+            Route::post('/tables/{table}/rows', [DatabaseManagerController::class, 'storeRow'])->name('rows.store');
+            Route::get('/tables/{table}/rows/edit', [DatabaseManagerController::class, 'editRow'])->name('rows.edit');
+            Route::put('/tables/{table}/rows', [DatabaseManagerController::class, 'updateRow'])->name('rows.update');
+            Route::delete('/tables/{table}/rows', [DatabaseManagerController::class, 'destroyRow'])->name('rows.destroy');
+        });
 });
 
 require __DIR__.'/auth.php';
