@@ -61,6 +61,11 @@
                     </a>
                 @endif
 
+                <a href="{{ route('zakat.index') }}" aria-current="{{ request()->routeIs('zakat.*') ? 'page' : 'false' }}" class="w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all {{ request()->routeIs('zakat.*') ? 'bg-amber-500 text-gray-950 shadow-lg shadow-amber-500/10 font-semibold' : 'text-gray-400 hover:bg-gray-800 hover:text-white' }}">
+                    <i class="fas fa-calculator text-base"></i>
+                    <span>Zakat Calculator</span>
+                </a>
+
                 @if (auth()->user()->is_admin)
                     <a href="{{ route('users.index') }}" aria-current="{{ request()->routeIs('users.*') ? 'page' : 'false' }}" class="w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all {{ request()->routeIs('users.*') ? 'bg-amber-500 text-gray-950 shadow-lg shadow-amber-500/10 font-semibold' : 'text-gray-400 hover:bg-gray-800 hover:text-white' }}">
                         <i class="fas fa-user-shield text-base"></i>

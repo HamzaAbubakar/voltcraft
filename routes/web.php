@@ -35,6 +35,7 @@ Route::get('/', function () {
 
 Route::middleware('auth')->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::view('/zakat-calculator', 'zakat.index')->name('zakat.index');
     Route::post('/api/push-devices/register', [PushDeviceController::class, 'register'])
         ->name('push-devices.register');
     Route::post('/api/push-devices/status', [PushDeviceController::class, 'status'])
