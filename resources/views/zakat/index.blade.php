@@ -8,7 +8,7 @@
                     <h2 class="text-xl font-bold text-white">Zakat Calculator</h2>
                     <span class="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">2.5% Annual</span>
                 </div>
-                <p class="mt-0.5 text-xs text-gray-400">Calculate your Zakat obligation instantly in your browser. All calculations stay on your device.</p>
+                <p class="mt-0.5 text-xs text-gray-400">Cash in hand and inventory are pre-filled from the database and remain editable. All calculations run in your browser.</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
                 <button type="button" id="zakat-copy-btn" class="inline-flex items-center rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-xs font-semibold text-gray-200 transition-colors hover:bg-gray-800 hover:text-white">
@@ -89,15 +89,41 @@
 
                     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div>
-                            <label for="cash_in_hand" class="mb-1 block text-xs font-medium text-gray-300">Cash in Hand &amp; Bank Accounts (Rs)</label>
-                            <input id="cash_in_hand" type="number" min="0" step="any" placeholder="0" data-asset-amount data-zakat-input
+                            <div class="mb-1 flex items-center justify-between gap-2">
+                                <label for="cash_in_hand" class="block text-xs font-medium text-gray-300">Cash in Hand &amp; Bank Accounts (Rs)</label>
+                                @if ($dbCashInHand !== null)
+                                    <button type="button" data-reset-to-db="cash_in_hand" class="text-[11px] font-medium text-amber-400 hover:text-amber-300">
+                                        Use DB (Rs {{ number_format($dbCashInHand, 2) }})
+                                    </button>
+                                @endif
+                            </div>
+                            <input id="cash_in_hand" type="number" min="0" step="any" placeholder="0"
+                                value="{{ $dbCashInHand !== null ? number_format($dbCashInHand, 2, '.', '') : '' }}"
+                                @if ($dbCashInHand !== null) data-db-value="{{ number_format($dbCashInHand, 2, '.', '') }}" @endif
+                                data-asset-amount data-zakat-input
                                 class="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100 placeholder-gray-600 focus:border-amber-500 focus:outline-none">
+                            @if ($dbCashInHand !== null)
+                                <p class="mt-1 text-[11px] text-gray-500" data-db-status="cash_in_hand">Fetched from DB (editable).</p>
+                            @endif
                         </div>
 
                         <div>
-                            <label for="business_inventory" class="mb-1 block text-xs font-medium text-gray-300">Business Inventory / Stock Value (Rs)</label>
-                            <input id="business_inventory" type="number" min="0" step="any" placeholder="0" data-asset-amount data-zakat-input
+                            <div class="mb-1 flex items-center justify-between gap-2">
+                                <label for="business_inventory" class="block text-xs font-medium text-gray-300">Business Inventory / Stock Value (Rs)</label>
+                                @if ($dbInventoryValue !== null)
+                                    <button type="button" data-reset-to-db="business_inventory" class="text-[11px] font-medium text-amber-400 hover:text-amber-300">
+                                        Use DB (Rs {{ number_format($dbInventoryValue, 2) }})
+                                    </button>
+                                @endif
+                            </div>
+                            <input id="business_inventory" type="number" min="0" step="any" placeholder="0"
+                                value="{{ $dbInventoryValue !== null ? number_format($dbInventoryValue, 2, '.', '') : '' }}"
+                                @if ($dbInventoryValue !== null) data-db-value="{{ number_format($dbInventoryValue, 2, '.', '') }}" @endif
+                                data-asset-amount data-zakat-input
                                 class="w-full rounded-lg border border-gray-700 bg-gray-950 px-3 py-2 text-sm text-gray-100 placeholder-gray-600 focus:border-amber-500 focus:outline-none">
+                            @if ($dbInventoryValue !== null)
+                                <p class="mt-1 text-[11px] text-gray-500" data-db-status="business_inventory">Fetched from DB (editable).</p>
+                            @endif
                         </div>
 
                         <div>
@@ -345,17 +371,36 @@
             };
         };
 
+        const editedDbFields = new Set();
+
+        const updateDbStatusUI = () => {
+            document.querySelectorAll('[data-db-value]').forEach((el) => {
+                const statusEl = document.querySelector(`[data-db-status="${el.id}"]`);
+                if (!statusEl) return;
+                const dbVal = el.getAttribute('data-db-value') ?? '';
+                const isEdited = editedDbFields.has(el.id) && el.value !== dbVal;
+                statusEl.textContent = isEdited
+                    ? 'Edited manually — click "Use DB" above to revert.'
+                    : 'Fetched from DB (editable).';
+                statusEl.classList.toggle('text-amber-300', isEdited);
+                statusEl.classList.toggle('text-gray-500', !isEdited);
+            });
+        };
+
         const saveState = () => {
             try {
                 const payload = {
                     weightUnit,
                     nisabStandard: getNisabStandard(),
                     fields: {},
+                    editedDbFields: Array.from(editedDbFields),
                 };
                 document.querySelectorAll('[data-zakat-input]').forEach((el) => {
-                    if (el.id) {
-                        payload.fields[el.id] = el.value;
+                    if (!el.id) return;
+                    if (el.hasAttribute('data-db-value') && !editedDbFields.has(el.id)) {
+                        return;
                     }
+                    payload.fields[el.id] = el.value;
                 });
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
             } catch (_) {
@@ -375,12 +420,21 @@
                     const radio = document.querySelector(`input[name="nisab_standard"][value="${payload.nisabStandard}"]`);
                     if (radio) radio.checked = true;
                 }
+                if (Array.isArray(payload.editedDbFields)) {
+                    payload.editedDbFields.forEach((id) => {
+                        if (typeof id === 'string') {
+                            editedDbFields.add(id);
+                        }
+                    });
+                }
                 if (payload.fields && typeof payload.fields === 'object') {
                     Object.entries(payload.fields).forEach(([id, value]) => {
                         const el = document.getElementById(id);
-                        if (el && typeof value === 'string') {
-                            el.value = value;
+                        if (!el || typeof value !== 'string') return;
+                        if (el.hasAttribute('data-db-value') && !editedDbFields.has(id)) {
+                            return;
                         }
+                        el.value = value;
                     });
                 }
             } catch (_) {
@@ -392,6 +446,7 @@
             const state = computeValues();
             updateWeightUnitUI();
             updateNisabCardUI(state.standard);
+            updateDbStatusUI();
 
             document.getElementById('gold_computed_value').textContent = formatMoney(state.goldComputed);
             document.getElementById('silver_computed_value').textContent = formatMoney(state.silverComputed);
@@ -436,7 +491,23 @@
         };
 
         document.querySelectorAll('[data-zakat-input]').forEach((el) => {
-            el.addEventListener('input', render);
+            el.addEventListener('input', () => {
+                if (el.hasAttribute('data-db-value')) {
+                    editedDbFields.add(el.id);
+                }
+                render();
+            });
+        });
+
+        document.querySelectorAll('[data-reset-to-db]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const targetId = btn.getAttribute('data-reset-to-db');
+                const el = targetId ? document.getElementById(targetId) : null;
+                if (!el || !el.hasAttribute('data-db-value')) return;
+                el.value = el.getAttribute('data-db-value') ?? '';
+                editedDbFields.delete(el.id);
+                render();
+            });
         });
 
         document.querySelectorAll('input[name="nisab_standard"]').forEach((el) => {
@@ -454,11 +525,16 @@
         });
 
         document.getElementById('zakat-reset-btn').addEventListener('click', () => {
-            if (!window.confirm('Clear all entered Zakat calculator values?')) {
+            if (!window.confirm('Clear manual entries and reload database amounts?')) {
                 return;
             }
+            editedDbFields.clear();
             document.querySelectorAll('[data-zakat-input]').forEach((el) => {
-                el.value = '';
+                if (el.hasAttribute('data-db-value')) {
+                    el.value = el.getAttribute('data-db-value') ?? '';
+                } else {
+                    el.value = '';
+                }
             });
             try {
                 localStorage.removeItem(STORAGE_KEY);
