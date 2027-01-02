@@ -19,5 +19,6 @@
                 {{ $slot }}
             </div>
         </div>
+        @include('layouts.partials.universal-loader')
     </body>
 </html>

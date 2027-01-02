@@ -81,5 +81,6 @@
             updateSidebar();
         })();
     </script>
+    @include('layouts.partials.universal-loader')
 </body>
 </html>

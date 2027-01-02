@@ -27,5 +27,6 @@
                 {{ $slot }}
             </main>
         </div>
+        @include('layouts.partials.universal-loader')
     </body>
 </html>
