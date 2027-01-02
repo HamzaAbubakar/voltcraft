@@ -14,6 +14,7 @@ use App\Http\Controllers\EmployeeDailyCompensationController;
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\InvestmentController;
+use App\Http\Controllers\LoanController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ProjectController;
 use App\Http\Controllers\ProjectExpenseController;
@@ -124,6 +125,16 @@ Route::middleware('auth')->group(function () {
             ->name('investments.settlement.create');
         Route::post('/investments/{investment}/settle', [InvestmentController::class, 'settle'])
             ->name('investments.settlement.store');
+    });
+
+    Route::middleware('page.access:loans')->group(function () {
+        Route::get('/loans', [LoanController::class, 'index'])->name('loans.index');
+        Route::get('/loans/create', [LoanController::class, 'create'])->name('loans.create');
+        Route::post('/loans', [LoanController::class, 'store'])->name('loans.store');
+        Route::get('/loans/{loan}/edit', [LoanController::class, 'edit'])->name('loans.edit');
+        Route::put('/loans/{loan}', [LoanController::class, 'update'])->name('loans.update');
+        Route::get('/loans/{loan}/return', [LoanController::class, 'createReturn'])->name('loans.return.create');
+        Route::post('/loans/{loan}/return', [LoanController::class, 'storeReturn'])->name('loans.return.store');
     });
 
     Route::resource('users', UserManagementController::class)

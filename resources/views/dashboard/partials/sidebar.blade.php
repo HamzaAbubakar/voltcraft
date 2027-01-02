@@ -61,6 +61,13 @@
                     </a>
                 @endif
 
+                @if (auth()->user()->canAccessPage('loans'))
+                    <a href="{{ route('loans.index') }}" aria-current="{{ request()->routeIs('loans.*') ? 'page' : 'false' }}" class="w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all {{ request()->routeIs('loans.*') ? 'bg-amber-500 text-gray-950 shadow-lg shadow-amber-500/10 font-semibold' : 'text-gray-400 hover:bg-gray-800 hover:text-white' }}">
+                        <i class="fas fa-hand-holding-usd text-base"></i>
+                        <span>Loans Given</span>
+                    </a>
+                @endif
+
                 <a href="{{ route('zakat.index') }}" aria-current="{{ request()->routeIs('zakat.*') ? 'page' : 'false' }}" class="w-full flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all {{ request()->routeIs('zakat.*') ? 'bg-amber-500 text-gray-950 shadow-lg shadow-amber-500/10 font-semibold' : 'text-gray-400 hover:bg-gray-800 hover:text-white' }}">
                     <i class="fas fa-calculator text-base"></i>
                     <span>Zakat Calculator</span>
